@@ -53,7 +53,7 @@ def get_all_rows(client: Client, table_name: str, columns: str ='*'):
 def get_map_ids(client: Client):
     data = []
     try:
-        data = get_all_rows(client, "Map", "tmx_id,uid")
+        data = get_all_rows(client, "Map", "tmx_id,uid,name")
     except APIError as e:
         print(f"{e.code}: {e.message}")
     return data
@@ -66,15 +66,33 @@ def get_all_identities(client: Client):
         print(f"{e.code}: {e.message}")
     return data
 
+def dedupe_records(data: list[dict]) -> list[dict]:
+    """
+    Keeps one record per (map_uid, player_identity_id, leaderboard): the fastest,
+    then the earliest driven. Dedimania can list the same login twice on a map, and
+    Postgres rejects an upsert batch that hits the same key twice (error 21000).
+    """
+    best = {}
+    for rec in data:
+        key = (rec["map_uid"], str(rec["player_identity_id"]), rec["leaderboard"])
+        current = best.get(key)
+        if current is None or (rec["time"], rec["driven_on"]) < (current["time"], current["driven_on"]):
+            best[key] = rec
+    return list(best.values())
+
+def dedupe_players(data: list[dict]) -> list[dict]:
+    """Keeps the last row per (provider, external_id) so an upsert batch never repeats a key."""
+    return list({(p["provider"], str(p["external_id"])): p for p in data}.values())
+
 def upsert_records(client: Client, data: list[dict]):
     try:
-        client.table("Record").upsert(data, on_conflict="map_uid,player_identity_id,leaderboard").execute()
+        client.table("Record").upsert(dedupe_records(data), on_conflict="map_uid,player_identity_id,leaderboard").execute()
     except APIError as e:
         print(f"{e.code}: {e.message}")
 
 def upsert_players(client: Client, data: list[dict]):
     try:
-        client.table("PlayerIdentity").upsert(data, on_conflict="provider,external_id").execute()
+        client.table("PlayerIdentity").upsert(dedupe_players(data), on_conflict="provider,external_id").execute()
     except APIError as e:
         print(f"{e.code}: {e.message}")
 
