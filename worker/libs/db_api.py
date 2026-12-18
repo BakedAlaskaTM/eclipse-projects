@@ -58,6 +58,23 @@ def get_map_ids(client: Client):
         print(f"{e.code}: {e.message}")
     return data
 
+def get_map_by_uid(client: Client, uid: str) -> dict:
+    try:
+        response = (
+            client.table("Map")
+            .select("tmx_id,uid,name,last_updated")
+            .eq("uid", uid)
+            .execute()
+        )   
+    except APIError as e:
+        print(f"Supabase API Error: {e.message} (Code: {e.code})")
+        raise e
+    except Exception as e:
+        print(f"An unexpected error occurred: {e}")
+        raise e
+            
+    return response.data[0]
+
 def get_all_identities(client: Client):
     data = []
     try:
@@ -93,6 +110,12 @@ def upsert_records(client: Client, data: list[dict]):
 def upsert_players(client: Client, data: list[dict]):
     try:
         client.table("PlayerIdentity").upsert(dedupe_players(data), on_conflict="provider,external_id").execute()
+    except APIError as e:
+        print(f"{e.code}: {e.message}")
+
+def upsert_maps(client: Client, data: list[dict]):
+    try:
+        client.table("Map").upsert(data, on_conflict="uid").execute()
     except APIError as e:
         print(f"{e.code}: {e.message}")
 

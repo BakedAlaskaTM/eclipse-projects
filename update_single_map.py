@@ -7,6 +7,7 @@ import os
 
 LIST_COUNT = 50
 SAMPLE_SIZE = 15
+MAP_UID = ""
 
 def get_profile_relations(session: Session, relation_graph: dict, user_ids: list[dict]) -> list[dict]:
     tmx_ids = [row["external_id"] for row in user_ids if (row["provider"]=="TMX" and not relation_graph[utils.parse_external_id(row["external_id"], row["provider"])])]
@@ -79,27 +80,27 @@ if __name__ == "__main__":
     adapter = adapters.HTTPAdapter(pool_connections=8, pool_maxsize=8)
     session.mount('https://', adapter)
 
-    map_ids = db_api.get_map_ids(supabase)
+    map_id = db_api.get_map_by_uid(supabase, MAP_UID)
     recs = []
     identities = []
 
-    #print("TMX")
-    #tmx_recs, tmx_identities = records_api.update_tmx_recs(session, map_ids)
-    #recs.extend(tmx_recs)
-    #identities.extend(tmx_identities)
+    print("TMX")
+    tmx_recs, tmx_identities = records_api.update_tmx_recs_single_map(session, map_id)
+    recs.extend(tmx_recs)
+    identities.extend(tmx_identities)
 
-    #print("DEDIMANIA")
-    #dedi_recs, dedi_identities = records_api.update_dedi_recs(session, map_ids)
-    #recs.extend(dedi_recs)
-    #identities.extend(dedi_identities)
-    #session.close()
+    print("DEDIMANIA")
+    dedi_recs, dedi_identities = records_api.update_dedi_recs_single_map(session, map_id)
+    recs.extend(dedi_recs)
+    identities.extend(dedi_identities)
+    session.close()
 
-    #db_api.upsert_players(supabase, identities)
-    #db_api.upsert_records(supabase, recs)
+    db_api.upsert_players(supabase, identities)
+    db_api.upsert_records(supabase, recs)
+    db_api.upsert_maps(supabase, [map_id])
 
+    print("Syncing profiles")
+    update_profiles(supabase, session)
 
-    #print("Syncing profiles")
-    #update_profiles(supabase, session)
-
-    #print("Trimming records")
-    #supabase.rpc("trim_map_records", {}).execute()
+    print("Trimming records")
+    supabase.rpc("trim_map_records", {}).execute()

@@ -96,7 +96,7 @@ if __name__ == "__main__":
 
     db_api.upsert_players(supabase, identities)
     db_api.upsert_records(supabase, recs)
-
+    db_api.upsert_maps(supabase, map_ids)
 
     print("Syncing profiles")
     update_profiles(supabase, session)

@@ -42,6 +42,27 @@ def update_tmx_recs(session: Session, track_info: list[dict]):
 
     return recs, identities
 
+def update_tmx_recs_single_map(session: Session, track_info: dict):
+    seen_pids = set()
+    recs = []
+    identities = []
+
+    results = fetch_tmx(track_info, session)
+
+    if results["content"] is None:
+        return [], []
+    
+    # Extract and parse content
+    parsed_recs = parse_tmx_content(
+        results["content"]["Results"], 
+        results["track"]["uid"], 
+        identities, 
+        seen_pids
+    )
+    recs.extend(parsed_recs)
+    print("Success")
+    return recs, identities
+
 
 def update_dedi_recs(session: Session, track_info: list[dict]):
     seen_logins = set()
@@ -93,6 +114,7 @@ def update_dedi_recs_single_map(session: Session, track_info: dict):
         parsed_recs = parse_dedi_content(content, track_info['uid'], identities, seen_logins)
         recs.extend(parsed_recs)
     track_info["last_updated"] = dt.now(timezone.utc).isoformat()
+    print("Success")
     return recs, identities
 
 def get_sample_replays(session: Session, user_ids: list[int], fetch_count: int = 100, sample_size: int = 20):
