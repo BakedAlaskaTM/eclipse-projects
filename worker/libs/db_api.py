@@ -53,7 +53,7 @@ def get_all_rows(client: Client, table_name: str, columns: str ='*'):
 def get_map_ids(client: Client):
     data = []
     try:
-        data = get_all_rows(client, "Map", "tmx_id,uid,name")
+        data = get_all_rows(client, "Map", "tmx_id,uid,name,last_updated")
     except APIError as e:
         print(f"{e.code}: {e.message}")
     return data

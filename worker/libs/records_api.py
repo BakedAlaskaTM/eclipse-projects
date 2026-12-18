@@ -2,6 +2,8 @@ from concurrent.futures import ThreadPoolExecutor
 from requests import Session, exceptions
 from .utils import parse_tmx_content, parse_dedi_content, process_replay
 from functools import partial
+from datetime import datetime as dt
+from datetime import timezone
 import time
 import random
 
@@ -47,6 +49,11 @@ def update_dedi_recs(session: Session, track_info: list[dict]):
     identities = []
     for n, track in enumerate(track_info):
         try:
+            if track["last_updated"] is not None:
+                    delta = dt.now(timezone.utc)-dt.fromisoformat(track["last_updated"])
+                    if delta.total_seconds() < 64800:
+                        print(f"Update Rejected: Map {track['uid']} has already been updated at {track['last_updated']}")
+                        continue
             response = session.get(f"http://dedimania.net:8000/MAP?uid={track['uid']}", timeout=(5, 10))
             if response.status_code != 200:
                 print(f"Error on map {track['name']}")
@@ -59,8 +66,33 @@ def update_dedi_recs(session: Session, track_info: list[dict]):
             content = response.content.decode("utf-8")
             parsed_recs = parse_dedi_content(content, track['uid'], identities, seen_logins)
             recs.extend(parsed_recs)
+            track["last_updated"] = dt.now(timezone.utc).isoformat()
             print(n)
             time.sleep(2.5)
+    return recs, identities
+
+def update_dedi_recs_single_map(session: Session, track_info: dict):
+    if track_info["last_updated"] is not None:
+        delta = dt.now(timezone.utc)-dt.fromisoformat(track_info["last_updated"])
+        if delta.total_seconds() < 30:
+            print("Update Rejected: Refresh too often")
+            return [], []
+    seen_logins = set()
+    recs = []
+    identities = []
+    try:
+        response = session.get(f"http://dedimania.net:8000/MAP?uid={track_info['uid']}", timeout=(5, 10))
+        if response.status_code != 200:
+            print(f"Error on map {track_info['name']}")
+    except (exceptions.ReadTimeout, exceptions.ConnectTimeout):
+        print(f"Timeout: Dedimania API took too long to respond for map {track_info['uid']}")
+    except exceptions.RequestException as e:
+        print(f"Connection failed for map {track_info['uid']}: {e}")
+    else:
+        content = response.content.decode("utf-8")
+        parsed_recs = parse_dedi_content(content, track_info['uid'], identities, seen_logins)
+        recs.extend(parsed_recs)
+    track_info["last_updated"] = dt.now(timezone.utc).isoformat()
     return recs, identities
 
 def get_sample_replays(session: Session, user_ids: list[int], fetch_count: int = 100, sample_size: int = 20):
