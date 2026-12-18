@@ -101,23 +101,39 @@ def dedupe_players(data: list[dict]) -> list[dict]:
     """Keeps the last row per (provider, external_id) so an upsert batch never repeats a key."""
     return list({(p["provider"], str(p["external_id"])): p for p in data}.values())
 
+# Write failures are re-raised so the run fails instead of carrying on with stale data
 def upsert_records(client: Client, data: list[dict]):
     try:
         client.table("Record").upsert(dedupe_records(data), on_conflict="map_uid,player_identity_id,leaderboard").execute()
     except APIError as e:
-        print(f"{e.code}: {e.message}")
+        print(f"Failed to upsert records: {e.code}: {e.message}")
+        raise
 
 def upsert_players(client: Client, data: list[dict]):
     try:
         client.table("PlayerIdentity").upsert(dedupe_players(data), on_conflict="provider,external_id").execute()
     except APIError as e:
-        print(f"{e.code}: {e.message}")
+        print(f"Failed to upsert players: {e.code}: {e.message}")
+        raise
 
 def upsert_maps(client: Client, data: list[dict]):
     try:
         client.table("Map").upsert(data, on_conflict="uid").execute()
     except APIError as e:
-        print(f"{e.code}: {e.message}")
+        print(f"Failed to upsert maps: {e.code}: {e.message}")
+        raise
+
+def save_map_last_updated(client: Client, maps: list[dict], chunk_size: int = 1000):
+    """
+    Writes last_updated for the given maps. Each row carries uid and tmx_id too,
+    since both are NOT NULL and Postgres checks that before resolving the conflict.
+    """
+    rows = [{"uid": m["uid"], "tmx_id": m["tmx_id"], "last_updated": m["last_updated"]} for m in maps]
+    for i in range(0, len(rows), chunk_size):
+        upsert_maps(client, rows[i:i + chunk_size])
+
+# Order of the "Role" enum; a profile with no role ranks with GUEST
+ROLE_RANK = {"GUEST": 0, "MEMBER": 1, "ADMIN": 2}
 
 def _identity_key(provider, external_id) -> tuple[str, str]:
     # TMX ids are ints in the graph but text in the database; compare as strings
@@ -154,7 +170,21 @@ def sync_connected_components(
         for row in response.data:
             identity_to_profile[_identity_key(row["provider"], row["external_id"])] = row["profile_id"]
 
-    # 3. Resolve the target profile of each cluster
+    # 3a. Look up the role of every profile involved, so a merge keeps the higher role
+    profile_ids = list(set(identity_to_profile.values()))
+    profile_roles = {}
+    id_chunk = 200  # ids go in the URL, so keep each request well under URL length limits
+    for i in range(0, len(profile_ids), id_chunk):
+        response = (
+            client.table("Profile")
+            .select("id,role")
+            .in_("id", profile_ids[i:i + id_chunk])
+            .execute()
+        )
+        for row in response.data:
+            profile_roles[row["id"]] = row["role"]
+
+    # 3b. Resolve the target profile of each cluster
     clusters_needing_profiles = []
     cluster_to_target_profile = {}
     deprecated_to_survivor = {}
@@ -171,8 +201,15 @@ def sync_connected_components(
         elif len(profile_counts) == 1:
             cluster_to_target_profile[idx] = next(iter(profile_counts))
         else:
-            # Merge: the profile holding the most identities survives (ties by id)
-            ranked = sorted(profile_counts, key=lambda pid: (-profile_counts[pid], str(pid)))
+            # Merge: the highest role survives, then the most identities, then the lowest id
+            ranked = sorted(
+                profile_counts,
+                key=lambda pid: (
+                    -ROLE_RANK.get(profile_roles.get(pid), 0),
+                    -profile_counts[pid],
+                    str(pid),
+                ),
+            )
             survivor_id = ranked[0]
             cluster_to_target_profile[idx] = survivor_id
             for old_id in ranked[1:]:

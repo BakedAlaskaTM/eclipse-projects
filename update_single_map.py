@@ -90,6 +90,7 @@ if __name__ == "__main__":
     identities.extend(tmx_identities)
 
     print("DEDIMANIA")
+    previous_update = map_id["last_updated"]
     dedi_recs, dedi_identities = records_api.update_dedi_recs_single_map(session, map_id)
     recs.extend(dedi_recs)
     identities.extend(dedi_identities)
@@ -97,7 +98,9 @@ if __name__ == "__main__":
 
     db_api.upsert_players(supabase, identities)
     db_api.upsert_records(supabase, recs)
-    db_api.upsert_maps(supabase, [map_id])
+    # last_updated only changes when the Dedimania fetch succeeded
+    if map_id["last_updated"] != previous_update:
+        db_api.save_map_last_updated(supabase, [map_id])
 
     print("Syncing profiles")
     update_profiles(supabase, session)

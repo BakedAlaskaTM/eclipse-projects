@@ -45,8 +45,9 @@ def parse_dedi_content(content: str, map_uid: str, identities: list[dict], seen_
         count += 1
     return output
 
-def unix_to_timestamptz(unix: str):
-    return datetime.strftime(datetime.fromtimestamp(unix), "%Y-%m-%dT%H:%M:%S")
+def unix_to_timestamptz(unix: int):
+    # Explicit UTC: without tz, fromtimestamp uses the machine's local time zone
+    return datetime.fromtimestamp(unix, tz=timezone.utc).isoformat()
 
 def write_json(filename: str, data):
     with open(filename, 'w') as json_file:

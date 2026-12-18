@@ -8,11 +8,24 @@ import time
 import random
 
 def fetch_tmx(track: dict, session: Session):
-    response = session.get(f"https://tmnf.exchange/api/replays?trackId={track['tmx_id']}&count=10&fields=User.UserId%2CUser.Name%2CReplayTime%2CReplayAt%2CPosition")
-    if response.status_code != 200:
-        print(f"Error on map {track['name']}")
+    url = f"https://tmnf.exchange/api/replays?trackId={track['tmx_id']}&count=10&fields=User.UserId%2CUser.Name%2CReplayTime%2CReplayAt%2CPosition"
+    try:
+        response = session.get(url, timeout=(5, 15))
+    except (exceptions.ReadTimeout, exceptions.ConnectTimeout):
+        print(f"Timeout: TMX API took too long to respond for map {track['uid']}")
         return {"track": track, "content": None}
-    content = response.json()
+    except exceptions.RequestException as e:
+        print(f"Connection failed for TMX map {track['uid']}: {e}")
+        return {"track": track, "content": None}
+
+    if response.status_code != 200:
+        print(f"Error on map {track['name']}: HTTP {response.status_code}")
+        return {"track": track, "content": None}
+    try:
+        content = response.json()
+    except ValueError:
+        print(f"TMX returned invalid JSON for map {track['uid']}")
+        return {"track": track, "content": None}
     return {"track": track, "content": content}
 
 def update_tmx_recs(session: Session, track_info: list[dict]):
@@ -103,16 +116,22 @@ def update_dedi_recs_single_map(session: Session, track_info: dict):
     identities = []
     try:
         response = session.get(f"http://dedimania.net:8000/MAP?uid={track_info['uid']}", timeout=(5, 10))
-        if response.status_code != 200:
-            print(f"Error on map {track_info['name']}")
     except (exceptions.ReadTimeout, exceptions.ConnectTimeout):
         print(f"Timeout: Dedimania API took too long to respond for map {track_info['uid']}")
+        return [], []
     except exceptions.RequestException as e:
         print(f"Connection failed for map {track_info['uid']}: {e}")
-    else:
-        content = response.content.decode("utf-8")
-        parsed_recs = parse_dedi_content(content, track_info['uid'], identities, seen_logins)
-        recs.extend(parsed_recs)
+        return [], []
+
+    if response.status_code != 200:
+        # An error page is not a record list: stop before parsing it
+        print(f"Error on map {track_info['name']}: HTTP {response.status_code}")
+        return [], []
+
+    content = response.content.decode("utf-8")
+    parsed_recs = parse_dedi_content(content, track_info['uid'], identities, seen_logins)
+    recs.extend(parsed_recs)
+    # Only a successful fetch counts as an update
     track_info["last_updated"] = dt.now(timezone.utc).isoformat()
     print("Success")
     return recs, identities
@@ -147,7 +166,12 @@ def find_logins(session: Session, sample_pairs: list[tuple[int, int]]) -> list[t
                 print(f"Dead on {id_pair[1]}: {id_pair[0]}")
                 continue
 
-            logins.add((id_pair[1], process_replay(content)))
+            login = process_replay(content)
+            if not login:
+                # An unreadable replay has no login; adding None would link every such account together
+                print(f"No login in replay {id_pair[0]} of user {id_pair[1]}")
+                continue
+            logins.add((id_pair[1], login.lower()))
     return list(logins)
 
 def fetch_replay(session: Session, id_pair: tuple[int, int]):
